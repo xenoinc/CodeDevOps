@@ -1,11 +1,11 @@
 <#
   Git commandline helpers for PowerShell
   Author: Damian Suess
-  Revision: 2 - 2026-11-01
+  Revision: 3 - 2026-11-26
 
   Usage:
-    GitPrune                ; Fetch and prune origin
-    GitPrune -Sync          ; Delete locals whose remote upstream is gone
+    GitPrune                ; Fetch, prune, and delete locals whose upstream is gone
+    GitPrune -Sync          ; Same as default (kept for compatibility)
     GitPrune -All           ; Delete local names missing from the remote
     GitPrune -All -WhatIf   ; Preview local branch deletion
     GitPrune -All -Force    ; Also delete unmerged local branches
@@ -13,7 +13,7 @@
 
   Notes:
     - Remote defaults to `origin`. No branches are deleted on the server.
-    - Sync checks configured upstreams; All compares branch names,
+    - Default cleanup checks configured upstreams; All compares branch names,
       including branches with no upstream. Names are case-sensitive.
     - Branches checked out in any worktree are skipped.
     - Deletion uses git branch -d; Force uses git branch -D.
@@ -21,6 +21,7 @@
     - A failed fetch stops local branch cleanup.
 
   Change Log:
+    2026-11-26 - 0.3 - Automatically clean up locals whose upstream was pruned
     2026-11-01 - 0.2 - Added All, Remote, Force, and WhatIf support
     2019-03-21 - 0.1 - Created
 #>
@@ -43,11 +44,6 @@ if ($remotes -cnotcontains $Remote) { throw "Remote '$Remote' is not configured 
 git fetch --prune -- $Remote
 if ($LASTEXITCODE -ne 0) {
   throw "Fetch/prune failed for '$Remote'; no local branches were deleted."
-}
-
-if (-not ($Sync -or $All)) {
-  Write-Host "Fetch and prune completed for '$Remote'." -ForegroundColor Green
-  return
 }
 
 $remotePrefix = "refs/remotes/$Remote/"

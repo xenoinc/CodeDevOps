@@ -35,6 +35,9 @@ try {
   Invoke-TestGit push -u origin main
   Invoke-TestGit branch gone
   Invoke-TestGit push -u origin gone
+  Invoke-TestGit branch --track gone-renamed origin/gone
+  Invoke-TestGit branch fresh-gone
+  Invoke-TestGit push -u origin fresh-gone
   Invoke-TestGit branch renamed
   Invoke-TestGit branch --set-upstream-to=origin/main renamed
   Invoke-TestGit branch feature/present
@@ -49,21 +52,33 @@ try {
   Invoke-TestGit checkout -b unmerged
   Invoke-TestGit commit --allow-empty -m unmerged
   Invoke-TestGit checkout main
-  Invoke-TestGit push origin --delete gone
+  # Delete directly on the server so the next fetch really has refs to prune.
+  Invoke-TestGit --git-dir=../remote.git update-ref -d refs/heads/gone
 
-  & $scriptPath
+  & $scriptPath -WhatIf
   Assert-Branch gone $true
+  Assert-Branch gone-renamed $true
   Assert-Branch local-only $true
   $goneRef = @(git for-each-ref '--format=%(refname)' refs/remotes/origin/gone)
   if ($goneRef.Count -ne 0) { throw 'Default mode did not prune stale remote ref.' }
 
-  & $scriptPath -Sync -WhatIf
-  Assert-Branch gone $true
-  & $scriptPath -Sync
+  # The upstream is already gone after the preview's fetch; cleanup still works.
+  # Also verify deletion for an upstream pruned during this invocation's fetch.
+  Invoke-TestGit --git-dir=../remote.git update-ref -d refs/heads/fresh-gone
+  & $scriptPath
   Assert-Branch gone $false
+  Assert-Branch gone-renamed $false
+  Assert-Branch fresh-gone $false
   Assert-Branch renamed $true
   Assert-Branch local-only $true
   Assert-Branch other-remote $true
+
+  # Explicit -Sync remains compatible with the new default.
+  Invoke-TestGit branch legacy-sync
+  Invoke-TestGit config branch.legacy-sync.remote origin
+  Invoke-TestGit config branch.legacy-sync.merge refs/heads/gone
+  & $scriptPath -Sync
+  Assert-Branch legacy-sync $false
 
   & $scriptPath -All -Force -WhatIf
   Assert-Branch local-only $true
@@ -92,7 +107,7 @@ try {
 
   Invoke-TestGit branch fetch-failure-survivor
   Invoke-TestGit remote set-url origin ../does-not-exist.git
-  Assert-Fails { & $scriptPath -All -Force }
+  Assert-Fails { & $scriptPath -Force }
   Assert-Branch fetch-failure-survivor $true
   Assert-Fails { & $scriptPath -All -Remote missing }
   Write-Host 'All GitPrune integration checks passed.' -ForegroundColor Green

@@ -4,7 +4,8 @@
   Revision: 3 - 2021-10-11
 
   Usage:
-    GitSync         ; Sync current branch with develop
+    GitSync         ; Sync current branch with "develop" (default)
+    GitSync master  ; Sync current branch with "master"
     GitSync -push   ; Sync current branch with develop and push changes (syncing branch)
 
   TODO:
