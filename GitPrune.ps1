@@ -77,8 +77,10 @@ foreach ($line in $localRefs) {
   if ($All) {
     $candidate = -not $remoteNames.Contains($branch)
   } else {
-    $candidate = $upstream.StartsWith($remotePrefix, [StringComparison]::Ordinal)
-      -and -not $remoteRefSet.Contains($upstream)
+    $candidate = (
+      $upstream.StartsWith($remotePrefix, [StringComparison]::Ordinal) -and
+      -not $remoteRefSet.Contains($upstream)
+    )
   }
 
   if (-not $candidate) {
