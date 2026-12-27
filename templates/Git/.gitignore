@@ -1,4 +1,4 @@
-# Copyright 2025 Xeno Innovations, Inc
+# Copyright 2027 Xeno Innovations, Inc
 # Generic Template
 
 # Binary and Executables
@@ -54,6 +54,7 @@ bld/
 [Bb]in/
 [Oo]bj/
 [Ll]og/
+[Pp]ublish/
 .vs/
 
 # NuGet Packages

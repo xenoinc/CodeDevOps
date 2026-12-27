@@ -38,13 +38,13 @@ GitCommit "My message" -push
 * ``GitCheckIn "This is a commit message" -a`` - Not working currently
 
 ### GitPrune
-Fetch and prune your repository. Optionally ``sync`` with remote, removing local branches no longer on remote.
+Fetch and prune your repository, then delete local branches whose remote upstream is gone.
 
 #### Usage
 ```
-GitPrune                        # Fetch and prune remote-tracking refs for origin
-GitPrune -Sync -WhatIf           # Preview locals whose configured upstream is gone
-GitPrune -Sync                   # Delete those local branches with git branch -d
+GitPrune                        # Fetch, prune, and delete locals whose upstream is gone
+GitPrune -WhatIf                # Preview local branch deletion
+GitPrune -Sync                  # Same as default; kept for compatibility
 GitPrune -All -WhatIf  # Preview all local names absent from origin
 GitPrune -All          # Delete those local branches with git branch -d
 GitPrune -All -Remote upstream # Select another remote
@@ -52,9 +52,10 @@ GitPrune -All -Force   # Allow deletion of unmerged branches
 ```
 
 `-All` includes branches that never had an upstream and compares names
-case-sensitively. `-Sync` follows the configured upstream, even if its name differs.
-Branches checked out in any worktree are skipped. `-Sync` now uses safe deletion
-instead of forcing it; use `-Force` explicitly when needed. `-WhatIf` still fetches
+case-sensitively. Default cleanup follows the configured upstream, even if its name
+differs or it was pruned by an earlier fetch. Branches checked out in any worktree
+are skipped. Deletion uses `git branch -d`; use `-Force` explicitly for unmerged
+branches. `-WhatIf` still fetches
 and prunes remote-tracking refs, but does not delete local branches. A failed fetch
 stops cleanup. No branches are deleted on the remote server.
 
