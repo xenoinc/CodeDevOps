@@ -38,26 +38,27 @@ GitCommit "My message" -push
 * ``GitCheckIn "This is a commit message" -a`` - Not working currently
 
 ### GitPrune
-Fetch and prune your repository, then delete local branches whose remote upstream is gone.
+Fetch and prune the selected remote, then delete local branches whose names are
+missing from it. This includes branches that were never pushed.
 
 #### Usage
-```
-GitPrune                        # Fetch, prune, and delete locals whose upstream is gone
-GitPrune -WhatIf                # Preview local branch deletion
-GitPrune -Sync                  # Same as default; kept for compatibility
-GitPrune -All -WhatIf  # Preview all local names absent from origin
-GitPrune -All          # Delete those local branches with git branch -d
-GitPrune -All -Remote upstream # Select another remote
-GitPrune -All -Force   # Allow deletion of unmerged branches
+
+```powershell
+GitPrune                   # Compare local branch names against origin
+GitPrune -WhatIf           # Preview local deletions
+GitPrune -All              # Same as the default
+GitPrune -Sync             # Only clean up branches whose configured upstream is gone
+GitPrune -Remote upstream  # Compare against another remote
+GitPrune -Force            # Allow unmerged branch deletion without retry prompts
 ```
 
-`-All` includes branches that never had an upstream and compares names
-case-sensitively. Default cleanup follows the configured upstream, even if its name
-differs or it was pruned by an earlier fetch. Branches checked out in any worktree
-are skipped. Deletion uses `git branch -d`; use `-Force` explicitly for unmerged
-branches. `-WhatIf` still fetches
-and prunes remote-tracking refs, but does not delete local branches. A failed fetch
-stops cleanup. No branches are deleted on the remote server.
+Names are case-sensitive. Branches checked out in any worktree are skipped.
+`-WhatIf` still fetches and prunes remote-tracking refs. A failed fetch stops
+cleanup. No branches are deleted on the server.
+
+After all safe deletion attempts, GitPrune lists `[FAILED]` branches with Git's
+diagnostics. Answer Yes to retry that branch with `git branch -D`, No to keep it
+(the default), or Quit to stop the prompts. Any remaining failures appear last.
 
 ### GitPush
 Pushes your branch to ``origin`` without the annoying prompt when you're not tracking
