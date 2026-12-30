@@ -23,6 +23,15 @@ function Assert-Fails([scriptblock] $Action) {
   if (-not $failed) { throw 'Expected operation to fail.' }
 }
 
+# Supply answers only in these disposable tests; unexpected prompts fail the run.
+$script:pruneAnswers = New-Object 'System.Collections.Generic.Queue[string]'
+$answers = $script:pruneAnswers
+Set-Item Function:Read-Host -Value ({
+  param([string] $Prompt)
+  if ($answers.Count -eq 0) { throw "Unexpected prompt: $Prompt" }
+  $answers.Dequeue()
+}.GetNewClosure())
+
 Push-Location $testRoot
 try {
   Invoke-TestGit init --bare remote.git
@@ -65,7 +74,7 @@ try {
   # The upstream is already gone after the preview's fetch; cleanup still works.
   # Also verify deletion for an upstream pruned during this invocation's fetch.
   Invoke-TestGit --git-dir=../remote.git update-ref -d refs/heads/fresh-gone
-  & $scriptPath
+  & $scriptPath -Sync
   Assert-Branch gone $false
   Assert-Branch gone-renamed $false
   Assert-Branch fresh-gone $false
@@ -73,7 +82,7 @@ try {
   Assert-Branch local-only $true
   Assert-Branch other-remote $true
 
-  # Explicit -Sync remains compatible with the new default.
+  # Explicit -Sync only processes missing upstreams.
   Invoke-TestGit branch legacy-sync
   Invoke-TestGit config branch.legacy-sync.remote origin
   Invoke-TestGit config branch.legacy-sync.merge refs/heads/gone
@@ -83,7 +92,16 @@ try {
   & $scriptPath -All -Force -WhatIf
   Assert-Branch local-only $true
   Assert-Branch unmerged $true
-  Assert-Fails { & $scriptPath -All }
+  $script:pruneAnswers.Enqueue('No')
+  $PSNativeCommandUseErrorActionPreference = $true
+  Invoke-TestGit branch z-last-merged
+  $log = (& $scriptPath 3>&1 6>&1 | Out-String)
+  if ($log.IndexOf('z-last-merged') -lt 0 -or $log.IndexOf('[FAILED]') -le $log.IndexOf('z-last-merged')) {
+    throw "Expected failures after the last successful deletion. $log"
+  }
+  Assert-Branch z-last-merged $false
+  $PSNativeCommandUseErrorActionPreference = $false
+  if ($script:pruneAnswers.Count -ne 0) { throw 'Failed deletion did not prompt.' }
   Assert-Branch local-only $false
   Assert-Branch renamed $false
   Assert-Branch unmerged $true
@@ -91,8 +109,29 @@ try {
   Assert-Branch main $true
   Assert-Branch feature/present $true
 
+  # Yes deletes only the selected branch; No and Quit retain the others.
+  Invoke-TestGit branch unmerged-no unmerged
+  Invoke-TestGit branch unmerged-quit unmerged
+  Invoke-TestGit branch unmerged-z unmerged
+  $script:pruneAnswers.Enqueue('invalid')
+  $script:pruneAnswers.Enqueue('Yes')
+  $script:pruneAnswers.Enqueue('No')
+  $script:pruneAnswers.Enqueue('Quit')
+  & $scriptPath -All
+  if ($script:pruneAnswers.Count -ne 0) { throw 'Expected Yes/No/Quit prompts were not consumed.' }
+  Assert-Branch unmerged $false
+  Assert-Branch unmerged-no $true
+  Assert-Branch unmerged-quit $true
+  Assert-Branch unmerged-z $true
+
+  # WhatIf and explicit Force never ask these custom questions.
+  & $scriptPath -All -WhatIf
+  Assert-Branch unmerged-no $true
   & $scriptPath -All -Force
   Assert-Branch unmerged $false
+  Assert-Branch unmerged-no $false
+  Assert-Branch unmerged-quit $false
+  Assert-Branch unmerged-z $false
   Assert-Branch held $true
   Assert-Branch main $true
 

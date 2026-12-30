@@ -4,19 +4,21 @@
   Revision: 3 - 2026-11-26
 
   Usage:
-    GitPrune                ; Fetch, prune, and delete locals whose upstream is gone
-    GitPrune -Sync          ; Same as default (kept for compatibility)
-    GitPrune -All           ; Delete local names missing from the remote
-    GitPrune -All -WhatIf   ; Preview local branch deletion
-    GitPrune -All -Force    ; Also delete unmerged local branches
-    GitPrune -All -Remote [upstream] ; Compare against another remote
+    GitPrune                ; Fetch, prune, and delete local names missing from origin
+    GitPrune -Sync          ; Only delete locals whose configured upstream is gone
+    GitPrune -All           ; Same as default
+    GitPrune -WhatIf        ; Preview local branch deletion
+    GitPrune -Force         ; Also delete unmerged local branches without prompting
+    GitPrune -Remote upstream ; Compare against another remote
 
   Notes:
     - Remote defaults to `origin`. No branches are deleted on the server.
-    - Default cleanup checks configured upstreams; All compares branch names,
+    - Default cleanup compares branch names on the selected remote,
       including branches with no upstream. Names are case-sensitive.
     - Branches checked out in any worktree are skipped.
     - Deletion uses git branch -d; Force uses git branch -D.
+    - Failed deletions are listed after the first pass, then offered for retry.
+      Answer Yes to force-delete, No to keep, or Quit to stop the remaining prompts.
     - WhatIf still fetches and prunes remote-tracking refs, but deletes no locals.
     - A failed fetch stops local branch cleanup.
 
@@ -28,13 +30,24 @@
 [CmdletBinding(SupportsShouldProcess = $true)]
 param(
   [switch] $Sync,
-  [switch] $All,
+  [switch] $All = (-not $Sync),
   [ValidateNotNullOrEmpty()]
   [string] $Remote = 'origin',
   [switch] $Force
 )
 
 $ErrorActionPreference = 'Stop'
+
+# Capture expected Git failures without terminating when native errors are enabled.
+function Invoke-GitPruneBranchDelete {
+  param([string] $Branch, [string] $DeleteOption)
+
+  $ErrorActionPreference = 'Continue'
+  $PSNativeCommandUseErrorActionPreference = $false
+  $messages = @(git branch $DeleteOption -- $Branch 2>&1)
+  $exitCode = $LASTEXITCODE
+  [pscustomobject]@{ ExitCode = $exitCode; Messages = $messages }
+}
 
 $remotes = @(git remote)
 if ($LASTEXITCODE -ne 0) { throw 'Cannot enumerate remotes. Run this script inside a Git repository.' }
@@ -103,18 +116,51 @@ foreach ($line in $localRefs) {
 
   if ($PSCmdlet.ShouldProcess($branch, $action))
   {
-    git branch $deleteOption -- $branch
-
-    if ($LASTEXITCODE -ne 0) {
-      $failed += $branch
+    $result = Invoke-GitPruneBranchDelete -Branch $branch -DeleteOption $deleteOption
+    if ($result.ExitCode -ne 0) {
+      $failed += [pscustomobject]@{ Branch = $branch; Messages = $result.Messages; Deleted = $false }
     } else {
+      $result.Messages | ForEach-Object { Write-Host $_ }
       $deleted++
     }
   }
 }
 
-if ($failed.Count -gt 0) {
-  throw "Could not delete local branches: $($failed -join ', '). Git's diagnostics above explain why."
+# Keep Git's failure diagnostics together after all first-pass successes.
+foreach ($failure in $failed) {
+  Write-Warning "[FAILED] '$($failure.Branch)' could not be deleted."
+  $failure.Messages | ForEach-Object { Write-Host "  $_" }
+}
+
+if ($failed.Count -gt 0 -and -not $Force) {
+  foreach ($failure in $failed) {
+    $branch = $failure.Branch
+    do {
+      $answer = Read-Host "Force-delete '$branch' with git branch -D (may discard unmerged commits)? [Y]es/[N]o/[Q]uit (default: No)"
+      $answer = ([string] $answer).Trim()
+      $validAnswer = $answer -match '^(?i:y|yes|n|no|q|quit)?$'
+      if (-not $validAnswer) { Write-Host 'Please enter Yes, No, or Quit.' }
+    } until ($validAnswer)
+
+    if ($answer -match '^(?i:q|quit)$') { break }
+    if ($answer -notmatch '^(?i:y|yes)$') { continue }
+
+    if ($PSCmdlet.ShouldProcess($branch, 'Force-delete local branch, including unmerged commits (git branch -D)')) {
+      $result = Invoke-GitPruneBranchDelete -Branch $branch -DeleteOption '-D'
+      if ($result.ExitCode -ne 0) {
+        Write-Warning "[FAILED] '$branch' could not be force-deleted."
+        $result.Messages | ForEach-Object { Write-Host "  $_" }
+      } else {
+        $result.Messages | ForEach-Object { Write-Host $_ }
+        $deleted++
+        $failure.Deleted = $true
+      }
+    }
+  }
 }
 
 Write-Host "Git prune completed. Deleted $deleted local branch(es)." -ForegroundColor Green
+$remaining = @($failed | Where-Object { -not $_.Deleted } | Select-Object -ExpandProperty Branch)
+if ($remaining.Count -gt 0) {
+  Write-Warning "Kept branches that failed deletion: $($remaining -join ', ')."
+}

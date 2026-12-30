@@ -109,26 +109,27 @@ GitCommit "My message" -push
 
 ## [GitPrune](https://github.com/xenoinc/XenoDevOps/wiki/GitPrune)
 
-Fetch and prune your repository, then delete local branches whose remote upstream is gone.
+Fetch and prune the selected remote, then delete local branches whose names are
+missing from it. This includes branches that were never pushed.
 
 #### Usage
 
 ```powershell
-GitPrune                         # Fetch, prune, and delete locals whose upstream is gone
-GitPrune -WhatIf                 # Preview local branch deletion
-GitPrune -Sync                   # Same as default; kept for compatibility
-GitPrune -All -WhatIf   # Preview all local names missing from origin
-GitPrune -All           # Delete those local branches
-GitPrune -All -Remote upstream # Compare against another remote
-GitPrune -All -Force    # Also allow deletion of unmerged branches
+GitPrune                   # Compare local branch names against origin
+GitPrune -WhatIf           # Preview local deletions
+GitPrune -All              # Same as the default
+GitPrune -Sync             # Only clean up branches whose configured upstream is gone
+GitPrune -Remote upstream  # Compare against another remote
+GitPrune -Force            # Allow unmerged branch deletion without retry prompts
 ```
 
-Default cleanup uses each branch's configured upstream; `-All` compares branch
-names, including branches with no upstream. Both skip branches checked out in any
-worktree. Deletion uses `git branch -d` unless `-Force` is supplied. Cleanup also
-handles upstreams pruned by an earlier fetch. `-WhatIf` still fetches
-and prunes remote-tracking refs to refresh the comparison, but deletes no local
-branches. No branches are deleted on the remote server. A failed fetch stops cleanup.
+Names are case-sensitive. Branches checked out in any worktree are skipped.
+`-WhatIf` still fetches and prunes remote-tracking refs. A failed fetch stops
+cleanup. No branches are deleted on the server.
+
+After all safe deletion attempts, GitPrune lists `[FAILED]` branches with Git's
+diagnostics. Answer Yes to retry that branch with `git branch -D`, No to keep it
+(the default), or Quit to stop the prompts. Any remaining failures appear last.
 
 ### [GitPush](https://github.com/xenoinc/XenoDevOps/wiki/GitPush)
 
