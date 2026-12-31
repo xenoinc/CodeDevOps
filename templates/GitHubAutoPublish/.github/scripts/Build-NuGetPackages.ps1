@@ -4,7 +4,7 @@
 
 .DESCRIPTION
   Reads project paths and optional build environment settings from
-  .github/nuget-publish.psd1. Runs the optional preparation script, builds
+  .github/nuget-publish-config.psd1. Runs the optional preparation script, builds
   the Release solution with the SDK in
   global.json, and runs the listed test projects. When PublishNuGet is
   enabled, it packs the listed projects and verifies the packages. When
@@ -46,15 +46,15 @@ $PSNativeCommandUseErrorActionPreference = $true
 
 # Read the repo-specific project list using paths relative to the repo root.
 $repositoryRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../..')).Path
-$config = Import-PowerShellDataFile -LiteralPath (Join-Path $repositoryRoot '.github/nuget-publish.psd1')
+$config = Import-PowerShellDataFile -LiteralPath (Join-Path $repositoryRoot '.github/nuget-publish-config.psd1')
 $publishNuGet = $config.PublishNuGet ?? $true
 if ($publishNuGet -isnot [bool]) {
-  throw 'Set PublishNuGet to $true or $false in .github/nuget-publish.psd1.'
+  throw 'Set PublishNuGet to $true or $false in .github/nuget-publish-config.psd1.'
 }
 
 if ($publishNuGet) {
   if (!$config.PackProjects) {
-    throw 'List at least one project in PackProjects in .github/nuget-publish.psd1.'
+    throw 'List at least one project in PackProjects in .github/nuget-publish-config.psd1.'
   }
 
   # Start with a package-free output folder so stale packages cannot be picked up.

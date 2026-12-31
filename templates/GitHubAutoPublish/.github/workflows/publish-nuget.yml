@@ -1,11 +1,11 @@
 # Shared workflow for versioning builds from merged PRs.
-# Configure .github/nuget-publish.psd1. Publish mode also needs NUGET_USER.
+# Configure .github/nuget-publish-config.psd1. Publish mode also needs NUGET_USER.
 name: Version and build on merge
 
-# A push starts the workflow. The first build step checks for a matching merged PR.
+# The version step checks for a merged PR and limits master releases to develop promotions.
 on:
   push:
-    branches: [develop]
+    branches: [develop, master]
 
 # Each job gets only the permissions it declares below.
 permissions: {}
@@ -38,7 +38,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: ./.github/scripts/Get-MergedPackageVersion.ps1
 
-      # An empty build version means the push did not come from a merged PR.
+      # An empty build version means the push does not qualify for a build.
       - uses: actions/setup-dotnet@v5
         if: steps.version.outputs.build-version != ''
         with:

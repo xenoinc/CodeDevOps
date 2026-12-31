@@ -10,7 +10,7 @@
   # Record successful builds as Git tags such as v1.5.1.14-pre.
   SaveGitTag = $false
 
-  # Optional full SHA on develop that the base revision already accounts for.
+  # Optional full SHA on develop already covered by the base revision.
   # Leave empty to count merged PRs from the start of develop's history.
   RevisionBaselineCommit = ''
 
