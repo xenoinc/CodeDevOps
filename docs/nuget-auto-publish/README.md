@@ -4,8 +4,8 @@ Use this setup for any .NET repo that publishes NuGet packages from `develop`.
 Copy the same workflow and PowerShell scripts into each repo. The project paths,
 base version, NuGet policy, and username are the settings you fill in per repo.
 
-When a PR merges into `develop`, GitHub finds the merged PR and calculates the
-package version. It builds the solution, runs the tests you listed, and creates
+When a PR merges into `develop`, the build job finds the merged PR, calculates
+the package version, builds the solution, runs the tests you listed, and creates
 the packages. If those steps pass, the publish job signs in to NuGet.org and
 uploads the packages. NuGet Trusted Publishing gives that job a temporary API
 key. The workflow needs no NuGet API key secret, custom GitHub App, or permission
@@ -40,6 +40,7 @@ Open `.github/nuget-publish.psd1`. All paths are relative to the repo root.
 * **`VersionProps`** points to the `Directory.Build.props` where you store the base version.
 * **`Solution`** points to the `.sln` or `.slnx` file to build. Include the projects you plan to test and pack in this solution's Release configuration.
 * **`AdditionalSdks`** lists any extra SDKs to install for the test runtimes. Use `@()` when the build SDK is enough. Lite.Addins uses `'10.0.x'` for its .NET 10 tests alongside its .NET 11 build SDK.
+* **`BuildEnvironment`** holds optional environment variables for the build. Use `@{}` if there are none. Lite.Addins uses `@{ SkipGtkInstall = 'True' }` so GtkSharp skips downloading the native GTK runtime during CI.
 * **`PrepareScript`** is optional. Use it for a PowerShell script the repo already needs before building, such as a dependency setup script. The workflow runs it from the repo root. Use `''` if there is no setup script.
 * **`TestProjects`** lists each test project to run. Use `@()` only for a repo with no test projects.
 * **`PackProjects`** lists each project to publish. A repo that ships five packages should list the five projects. Leave sample apps and test projects out of this list.
@@ -104,8 +105,9 @@ the YAML passes it to the upload step.
 Open a PR with the copied files targeting `develop`. The setup PR itself can
 publish when it merges, so finish the NuGet policy and GitHub variable first.
 Leave the PR without a release label for a first prerelease. After merging,
-open **Actions → Publish NuGet packages** and confirm that `version`, `build`,
-and `publish` all pass. Then check the new package version on NuGet.org.
+open **Actions → Publish NuGet packages** and confirm that `build` and `publish`
+both pass. The version calculation is inside `build`. Then check the new package
+version on NuGet.org.
 
 To check that the projects build and pack before merging, run this from the repo
 root with PowerShell 7 and the configured .NET SDKs installed. It creates local
@@ -133,8 +135,7 @@ the work. `needs` makes a job wait for the earlier job to succeed.
 
 | Job | What it does | What it passes along |
 | --- | --- | --- |
-| `version` | Looks up the merged PR, checks its release labels, and calculates the package version. | The package version, `global.json` path, and any extra SDK versions. If there is no matching merged PR, there is no package version and the build is skipped. |
-| `build` | Checks out the code, installs the SDKs, and runs the PowerShell script that builds, tests, and packs. | A GitHub Actions artifact named `nuget-packages`, which holds the `.nupkg` files for this run. |
+| `build` | Looks up the merged PR and calculates the version, then installs the SDKs, builds, tests, and packs on the same runner. If no merged PR matches, the build steps are skipped. | The package version and a GitHub Actions artifact named `nuget-packages` that holds the `.nupkg` files. |
 | `publish` | Downloads those files, signs in to NuGet.org, and uploads each package. | The new package versions on NuGet.org. |
 
 `uses` runs an existing action, and `with` supplies its settings. `run` executes
@@ -144,6 +145,9 @@ Expressions inside `${{ }}` tell GitHub to fill in a value. `vars` reads your
 Actions variables, `needs` reads outputs from earlier jobs, and `steps` reads
 outputs from earlier steps in the same job. The version script writes its
 outputs to the file GitHub provides in `$env:GITHUB_OUTPUT`.
+
+The two jobs use separate runners. Keeping NuGet sign-in in `publish` means
+the build and test commands run without NuGet publishing permission.
 
 ### Where `NUGET_API_KEY` comes from
 
@@ -179,3 +183,35 @@ The full template uses `--api-key $env:NUGET_AUTH_TOKEN` to upload each package.
 `--skip-duplicate` lets a retry continue past versions that already uploaded.
 Keep the template filename and code the same across repos. The project list and
 SDK settings come from `.github/nuget-publish.psd1`.
+
+## How the existing repositories compare
+
+| Repository | How it chooses the version today | How it publishes today |
+| --- | --- | --- |
+| [Lite.Addins](https://github.com/SuessLabs/Lite.Addins/blob/develop/.github/workflows/publish-nuget.yml) | Adds the workflow run number to the fourth version number in `Directory.Build.props`. The PR label chooses stable or `-pre`. | Publishes merged `develop` PRs with NuGet Trusted Publishing. It calculates the version during CI and leaves the base version file alone. |
+| [Lite.EventIpc](https://github.com/SuessLabs/Lite.EventIpc/blob/develop/.github/workflows/bump-version.yml) | Increments the fourth number on `develop`. On `master`, it increments minor and resets the third and fourth numbers. It commits the updated `AssemblyVersion` back to the branch. | Publishes after PR merges to `develop` (`-pre`) and `master` (stable), using NuGet Trusted Publishing. |
+| [Lite.StateMachine](https://github.com/SuessLabs/Lite.StateMachine/blob/develop/.github/workflows/build-github.yml) | Adds `-pre.<run>.<attempt>` on `develop`. A `master` release uses the `AssemblyVersion` from `Directory.Build.props` and creates a Git tag. | Publishes on pushes to `develop` and `master`, using the stored `NUGET_AUTH_TOKEN` secret. Open PRs get build artifacts. |
+
+The shared template follows Lite.Addins. It uses `develop` merges, the three
+release labels, a revision calculated during the run, and Trusted Publishing.
+When you adopt it in Lite.EventIpc, the old version-bump commit and `master`
+publisher can be retired. When you adopt it in Lite.StateMachine, set up its
+Trusted Publishing policy, move stable releases to labeled `develop` PRs, and
+decide whether to keep Git tagging as a separate workflow. Keep any existing
+PR checks you still need in both repositories.
+
+The repo-specific setup is mostly paths and SDKs. Lite.Addins uses a root
+solution and the GTK setting shown above. Lite.EventIpc keeps its solution,
+`global.json`, and `Directory.Build.props` under `src/`. Lite.StateMachine
+needs a `global.json` to pin its SDK and can use `PrepareScript = 'ud.ps1'`
+for its existing dependency setup. Confirm each repo's `PackProjects` and
+`TestProjects` before adopting the template.
+
+### Generating these files later
+
+Keep this folder as the source for the workflow and scripts. A future generator
+can copy those three files as-is and fill in `.github/nuget-publish.psd1` from
+each repo's settings. The base version still lives in that repo's chosen
+`Directory.Build.props`. Set `NUGET_USER` through GitHub Actions Variables and
+create each repo's trust policy in NuGet.org. Keep those account settings out
+of the generated files.

@@ -28,7 +28,7 @@
 
   The script writes package-version, global-json-file, and additional-sdks
   to GITHUB_OUTPUT. When no merged pull request matches, it leaves those
-  outputs empty so the build and publish jobs are skipped.
+  outputs empty so the build steps and the publish job are skipped.
 #>
 
 $ErrorActionPreference = 'Stop'
@@ -91,7 +91,7 @@ else
 }
 
 Write-Host "Package version $packageVersion for PR #$($pullRequest.number) at $mergeCommit"
-# Pass the version and SDK settings to later jobs through GitHub Actions outputs.
+# Pass the version and SDK settings to later workflow steps.
 $outputs = @(
   "package-version=$packageVersion"
   "global-json-file=$($config.GlobalJson)"

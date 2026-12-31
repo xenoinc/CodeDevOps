@@ -2,7 +2,7 @@
 # Configure each repo in .github/nuget-publish.psd1 and the NUGET_USER Actions variable.
 name: Publish NuGet packages
 
-# A push starts the workflow. The version job checks for a matching merged PR.
+# A push starts the workflow. The first build step checks for a matching merged PR.
 on:
   push:
     branches: [develop]
@@ -11,17 +11,18 @@ on:
 permissions: {}
 
 jobs:
-  # Find the merged PR and pass the selected version and SDK settings to build.
-  version:
+  # Use one runner to look up the version and build the packages.
+  build:
     if: ${{ !github.event.deleted && !github.event.forced && !github.event.created }}
-    runs-on: ubuntu-latest
+    runs-on: windows-latest
+
     permissions:
       contents: read
       pull-requests: read
+
     outputs:
       package-version: ${{ steps.version.outputs.package-version }}
-      global-json-file: ${{ steps.version.outputs.global-json-file }}
-      additional-sdks: ${{ steps.version.outputs.additional-sdks }}
+
     steps:
       - uses: actions/checkout@v6
         with:
@@ -34,32 +35,23 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: ./.github/scripts/Get-MergedPackageVersion.ps1
 
-  # Build and test the merged commit, then hand the packages to publish.
-  build:
-    needs: version
-    if: needs.version.outputs.package-version != ''
-    runs-on: windows-latest
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-
+      # An empty package version means the push did not come from a merged PR.
       - uses: actions/setup-dotnet@v5
+        if: steps.version.outputs.package-version != ''
         with:
-          global-json-file: ${{ needs.version.outputs.global-json-file }}
-          dotnet-version: ${{ needs.version.outputs.additional-sdks }}
+          global-json-file: ${{ steps.version.outputs.global-json-file }}
+          dotnet-version: ${{ steps.version.outputs.additional-sdks }}
 
       - name: Build, test, and pack
+        if: steps.version.outputs.package-version != ''
         shell: pwsh
         env:
-          PACKAGE_VERSION: ${{ needs.version.outputs.package-version }}
-          SkipGtkInstall: 'True'
+          PACKAGE_VERSION: ${{ steps.version.outputs.package-version }}
         run: ./.github/scripts/Build-NuGetPackages.ps1 -PackageVersion $env:PACKAGE_VERSION
 
       # This artifact carries the .nupkg files between jobs in this workflow run.
       - name: Upload built packages
+        if: steps.version.outputs.package-version != ''
         uses: actions/upload-artifact@v7
         with:
           name: nuget-packages
@@ -70,6 +62,7 @@ jobs:
   # The publish job downloads the packages and asks NuGet.org for a temporary key.
   publish:
     needs: build
+    if: needs.build.outputs.package-version != ''
     runs-on: windows-latest
     permissions:
       # Allow GitHub to issue an identity token for NuGet Trusted Publishing.

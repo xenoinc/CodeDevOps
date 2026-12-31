@@ -3,8 +3,9 @@
   Builds, tests, and packs the projects configured for NuGet publishing.
 
 .DESCRIPTION
-  Reads project paths from .github/nuget-publish.psd1. Runs the optional
-  preparation script, builds the Release solution with the SDK in
+  Reads project paths and optional build environment settings from
+  .github/nuget-publish.psd1. Runs the optional preparation script, builds
+  the Release solution with the SDK in
   global.json, runs the listed test projects, and packs the listed projects
   at the requested package version. The script stops on a build, test, or
   pack error and checks that each configured project produced a package.
@@ -62,19 +63,21 @@ $sdkFile = (Resolve-Path -LiteralPath (Join-Path $repositoryRoot $config.GlobalJ
 $solution = (Resolve-Path -LiteralPath (Join-Path $repositoryRoot $config.Solution)).Path
 $buildOptions = @('--configuration', 'Release', '--verbosity', 'minimal', '-m:1', "-p:PackageVersion=$PackageVersion")
 
-# Run any repository-specific setup before building the solution.
-if ($config.PrepareScript) {
-  Push-Location -LiteralPath $repositoryRoot
-  try {
-    & (Join-Path $repositoryRoot $config.PrepareScript)
-  } finally {
-    Pop-Location
-  }
-}
-
-# The .NET CLI reads global.json from the current directory or its parents.
-Push-Location -LiteralPath (Split-Path -Parent $sdkFile)
+$previousEnvironment = @{}
+Push-Location -LiteralPath $repositoryRoot
 try {
+  # Apply repo-specific settings for this build without changing the caller's shell.
+  foreach ($name in $config.BuildEnvironment.Keys) {
+    $previousEnvironment[$name] = [Environment]::GetEnvironmentVariable($name)
+    [Environment]::SetEnvironmentVariable($name, [string] $config.BuildEnvironment[$name])
+  }
+
+  if ($config.PrepareScript) {
+    & (Join-Path $repositoryRoot $config.PrepareScript)
+  }
+
+  # The .NET CLI reads global.json from the current directory or its parents.
+  Set-Location -LiteralPath (Split-Path -Parent $sdkFile)
   dotnet build $solution @buildOptions
   # Reuse the Release build for every configured test project.
   foreach ($project in $config.TestProjects) {
@@ -86,6 +89,13 @@ try {
   }
 } finally {
   Pop-Location
+  foreach ($name in $previousEnvironment.Keys) {
+    if ($null -eq $previousEnvironment[$name]) {
+      [Environment]::SetEnvironmentVariable($name, [NullString]::Value)
+    } else {
+      [Environment]::SetEnvironmentVariable($name, $previousEnvironment[$name])
+    }
+  }
 }
 
 # Check that every configured package was produced at the requested version.
