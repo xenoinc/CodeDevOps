@@ -95,6 +95,10 @@ point for future PRs, update `NuGetBaseVersion` in a PR. [GitHub run numbers](ht
 2. In the GitHub repo, open **Settings → Secrets and variables → Actions → Variables → New repository variable**.
 3. Set **Name** to `NUGET_USER` and **Value** to that NuGet profile username. Click **Add variable**. The workflow reads it from the **Variables** tab. [GitHub Actions variables](https://docs.github.com/en/actions/how-tos/write-workflows/choose-what-workflows-do/use-variables#creating-configuration-variables-for-a-repository)
 
+`NUGET_API_KEY` is supplied by the NuGet login step when the job runs.
+See [Where NUGET_API_KEY comes from](#where-nuget_api_key-comes-from) for how
+the YAML passes it to the upload step.
+
 ## 6. Check your first run
 
 Open a PR with the copied files targeting `develop`. The setup PR itself can
@@ -118,3 +122,60 @@ packages and does not publish them. Choose an empty output folder if you rerun i
 | **Authenticate to NuGet.org** fails with `401` or “No matching trust policy” | Check that `NUGET_USER` is the policy creator's profile username, then check the owner, repo, filename, and blank environment on the policy. |
 | NuGet login succeeds but a package push gets `403` | Check that the policy owner owns that package and that the policy scope covers its ID and the type of push. |
 | The build passed and you fixed a publish setting | Choose **Re-run failed jobs**. The publish job downloads the same packages and requests a fresh temporary key. [Rerunning jobs](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs) |
+
+## How to read `publish-nuget.yml`
+
+The [workflow template](templates/.github/workflows/publish-nuget.yml) is the
+instruction sheet GitHub Actions follows. `on` tells GitHub when to start it.
+Here, a push to `develop` starts the workflow, and the first job checks whether
+that push came from a merged PR. `runs-on` chooses the type of machine that does
+the work. `needs` makes a job wait for the earlier job to succeed.
+
+| Job | What it does | What it passes along |
+| --- | --- | --- |
+| `version` | Looks up the merged PR, checks its release labels, and calculates the package version. | The package version, `global.json` path, and any extra SDK versions. If there is no matching merged PR, there is no package version and the build is skipped. |
+| `build` | Checks out the code, installs the SDKs, and runs the PowerShell script that builds, tests, and packs. | A GitHub Actions artifact named `nuget-packages`, which holds the `.nupkg` files for this run. |
+| `publish` | Downloads those files, signs in to NuGet.org, and uploads each package. | The new package versions on NuGet.org. |
+
+`uses` runs an existing action, and `with` supplies its settings. `run` executes
+commands, and `run: |` starts a block of several commands. `env` passes values
+to one step so PowerShell can read them, for example as `$env:NUGET_AUTH_TOKEN`.
+Expressions inside `${{ }}` tell GitHub to fill in a value. `vars` reads your
+Actions variables, `needs` reads outputs from earlier jobs, and `steps` reads
+outputs from earlier steps in the same job. The version script writes its
+outputs to the file GitHub provides in `$env:GITHUB_OUTPUT`.
+
+### Where `NUGET_API_KEY` comes from
+
+| Name in the workflow | Where it comes from | Who sets it |
+| --- | --- | --- |
+| `NUGET_USER` | The NuGet.org profile name displayed for the account that created the Trusted Publishing policy. Use the profile name instead of the sign-in email. | You add it under **Settings → Secrets and variables → Actions → Variables**. |
+| `NUGET_API_KEY` | A temporary API key NuGet.org returns after it verifies the workflow against your Trusted Publishing policy. `NuGet/login@v1` exposes it as a step output. | NuGet.org issues it at run time. There is no `NUGET_API_KEY` GitHub secret to add. |
+| `NUGET_AUTH_TOKEN` | The environment variable that carries that same key to `dotnet nuget push` in the upload step. | The YAML sets it automatically. |
+
+The `publish` job's `id-token: write` permission lets GitHub issue a short-lived
+identity token that identifies the workflow to NuGet.org. The login step
+exchanges that identity token for `NUGET_API_KEY`. The key is valid for one hour,
+so the login runs just before the upload. This permission applies to the
+`publish` job and leaves branch protection in place. [NuGet Trusted Publishing](https://learn.microsoft.com/en-us/nuget/nuget-org/trusted-publishing#github-actions-setup)
+
+Here is the part that passes the key from the login step to the upload step.
+`nuget-login` is the `id` of the login step, so `steps.nuget-login.outputs` is
+where the next step looks for its result.
+
+```yaml
+- name: Authenticate to NuGet.org
+  id: nuget-login
+  uses: NuGet/login@v1
+  with:
+    user: ${{ vars.NUGET_USER }}
+
+- name: Publish to NuGet.org
+  env:
+    NUGET_AUTH_TOKEN: ${{ steps.nuget-login.outputs.NUGET_API_KEY }}
+```
+
+The full template uses `--api-key $env:NUGET_AUTH_TOKEN` to upload each package.
+`--skip-duplicate` lets a retry continue past versions that already uploaded.
+Keep the template filename and code the same across repos. The project list and
+SDK settings come from `.github/nuget-publish.psd1`.
