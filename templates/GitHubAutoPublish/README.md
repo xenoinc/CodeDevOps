@@ -1,9 +1,8 @@
 # Automatic build versions and optional NuGet publishing
 
 Use this setup for .NET apps and NuGet packages built from `develop` and
-released from `master`. Copy the same workflow and PowerShell scripts into each
-repo. Fill in that repo's paths, base version, and build options in the shared
-configuration format.
+released from `master`. The installer copies the same workflow and PowerShell
+scripts into each repo and fills in its configuration file.
 
 When a PR merges into `develop`, the workflow increments the revision and
 builds a prerelease by default. A PR from `develop` into `master` builds a
@@ -13,10 +12,43 @@ choose to save a Git tag and publish packages to NuGet.org. NuGet Trusted
 Publishing gives the publish job a temporary API key. Keep the PR requirement
 enabled. The workflow can create a tag without pushing a commit to `develop`.
 
-## 1. Copy the files into the repo
+## 1. Install the template
 
-Copy the [`.github` directory](.github/) from this template into the root of the
-target repo. Merge it with the `.github` directory already there.
+Open PowerShell 7.4 or newer in the target repo with Git and its .NET SDK
+installed. Run this command.
+
+```powershell
+devops -get gitautopub
+```
+
+The command finds the repo root, even from a subfolder. It detects the solution
+or project, the SDK and version files, and the test and package projects. It
+recognizes package projects from explicit packaging settings, so check the
+generated `PackProjects` list before merging. If it finds no package projects,
+it configures a build-only app. The installer uses the local `origin/develop`
+reference as the starting point for revision counting when available, then tries
+the local `develop` branch. Fetch `develop` first if that reference is out of date.
+
+Use `-GitAutoPublishSettings` to give it an exact value when a repo needs one.
+For example, this picks a solution in a repo with more than one and saves tags
+for an app that builds without publishing NuGet packages.
+
+```powershell
+devops -get gitautopub -GitAutoPublishSettings @{
+  Solution = 'src/MyApp.slnx'
+  PublishNuGet = $false
+  SaveGitTag = $true
+}
+```
+
+Use `-RepositoryPath` to point at another checkout. Rerunning keeps an existing
+configuration unless you pass settings to update it. If a shared file differs
+from the template, the installer stops before writing. Use `-Force` after
+reviewing the differences to replace those shared files. The installer leaves
+`global.json` and `Directory.Build.props` for you to update if needed.
+
+For a manual install, copy the [`.github` directory](.github/) into the root of
+the target repo and fill in the sample configuration.
 
 | Template file | What to do |
 | --- | --- |
@@ -42,7 +74,7 @@ Open `.github/nuget-publish-config.psd1`. All paths are relative to the repo roo
 
 * **`GlobalJson`** points to the `global.json` that pins the .NET SDK used to build. A repo with its solution under `src/` can use `src/global.json`.
 * **`VersionProps`** points to the `Directory.Build.props` where you store the base version.
-* **`Solution`** points to the `.sln` or `.slnx` file to build. Include the projects you plan to test and pack in this solution's Release configuration.
+* **`Solution`** points to the `.sln`, `.slnx`, or single .NET project file to build. Include the projects you plan to test and pack in the solution's Release configuration.
 * **`PublishNuGet`** uses `$true` for NuGet packages and `$false` for a build-only app. With `$false`, the workflow passes the version as MSBuild's `Version` and skips packaging, package upload, NuGet sign-in, and publishing. Older config files default to `$true`.
 * **`SaveGitTag`** uses `$true` to save the build version on the merged commit as a Git tag, such as `v1.5.1.14-pre`. This works in either mode. It defaults to `$false`.
 * **`RevisionBaselineCommit`** is the full commit SHA on `develop` that the base revision already covers. To start counting with the next merge, copy the current tip of `develop` before merging the setup PR. Leave it empty to count from the start of `develop`'s history.
@@ -255,11 +287,11 @@ needs a `global.json` to pin its SDK and can use `PrepareScript = 'ud.ps1'`
 for its existing dependency setup. Confirm each repo's `PackProjects` and
 `TestProjects` before adopting the template.
 
-### Generating these files later
+### Installing the same files in another repo
 
-Keep this folder as the source for the workflow and scripts. A future generator
-can copy those three files as-is and fill in `.github/nuget-publish-config.psd1` from
-each repo's settings. The base version still lives in that repo's chosen
-`Directory.Build.props`. Repos with `PublishNuGet` enabled also need their
-`NUGET_USER` Actions variable and a trust policy in NuGet.org. Keep those
-account settings out of the generated files.
+Keep this folder as the source for the workflow and shared scripts.
+[The installer](Install-GitHubAutoPublish.ps1) copies those three files as-is
+and fills in `.github/nuget-publish-config.psd1`. The base version still lives
+in the repo's `Directory.Build.props`. Repos that publish packages also need
+their `NUGET_USER` Actions variable and NuGet.org trust policy. Set up those
+account settings in GitHub and NuGet.org.

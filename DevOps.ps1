@@ -14,12 +14,16 @@
   DevOps -get stylecop    - Only refresh stylecop files
   DevOps -get editorcfg
   DevOps -get git         - GitIgnore
+  DevOps -get gitautopub  - Install GitHub automatic publishing
   DevOps -get MSBuild     - MSBuild proj files
 #>
 
 param(
   [parameter(Mandatory=$false)][string] $help ="",
-  [parameter(Mandatory=$false)][string] $get = ""
+  [parameter(Mandatory=$false)][string] $get = "",
+  [string] $RepositoryPath = (Get-Location).Path,
+  [hashtable] $GitAutoPublishSettings = @{},
+  [switch] $Force
 #  , [parameter(Mandatory=$false)][bool] $GetFramework
 #  # ,[parameter(Mandatory=$false)][switch] $track = $false
 );
@@ -53,6 +57,7 @@ function DisplayHelp()
   Write-Output "  CodeMaid      - C# 'CodeMaid.config' file";
   Write-Output "  EditorConfig  - Generic configuration for all languages";
   Write-Output "  GitIgnore     - Generic .gitignore for common projects";
+  Write-Output "  GitAutoPub    - Install the GitHub auto-publish template in a .NET repo";
   Write-Output "  LicenseHeader - Visual Studio License Header specifications (deprecated)";
   Write-Output "  MD            - Markdown Lint";
   Write-Output "  SpellChecker  - '.vsspell' (deprecated; use EditorConfig)";
@@ -93,6 +98,12 @@ switch -Exact ($get.ToLower())
   "CodeMaid".ToLower()      { CopyTemplate("CodeMaid/CodeMaid.config")($pwd); break; }
   "EditorConfig".ToLower()  { CopyTemplate("EditorConfig/.editorconfig")($pwd); break; }
   "GitIgnore".ToLower()     { CopyTemplate("Git/.gitignore")($pwd); break; }
+  "gitautopub"
+  {
+    & "$PSScriptRoot/templates/GitHubAutoPublish/Install-GitHubAutoPublish.ps1" `
+      -RepositoryPath $RepositoryPath -Settings $GitAutoPublishSettings -Force:$Force
+    break;
+  }
   "LicenseHeader".ToLower() { CopyTemplate("LicenseHeader/.licenseheader")($pwd); break; }
   "MD".ToLower()            { CopyTemplate("Markdown/.markdownlint.json")($pwd); break; }
   "SpellChecker".ToLower()
