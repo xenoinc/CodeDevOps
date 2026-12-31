@@ -1,6 +1,6 @@
-# Shared workflow for publishing NuGet packages from merged PRs.
-# Configure each repo in .github/nuget-publish.psd1 and the NUGET_USER Actions variable.
-name: Publish NuGet packages
+# Shared workflow for versioning builds from merged PRs.
+# Configure .github/nuget-publish.psd1. Publish mode also needs NUGET_USER.
+name: Version and build on merge
 
 # A push starts the workflow. The first build step checks for a matching merged PR.
 on:
@@ -21,11 +21,14 @@ jobs:
       pull-requests: read
 
     outputs:
-      package-version: ${{ steps.version.outputs.package-version }}
+      build-version: ${{ steps.version.outputs.build-version }}
+      publish-nuget: ${{ steps.version.outputs.publish-nuget }}
+      save-git-tag: ${{ steps.version.outputs.save-git-tag }}
 
     steps:
       - uses: actions/checkout@v6
         with:
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Calculate version for the merged pull request
@@ -35,23 +38,23 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: ./.github/scripts/Get-MergedPackageVersion.ps1
 
-      # An empty package version means the push did not come from a merged PR.
+      # An empty build version means the push did not come from a merged PR.
       - uses: actions/setup-dotnet@v5
-        if: steps.version.outputs.package-version != ''
+        if: steps.version.outputs.build-version != ''
         with:
           global-json-file: ${{ steps.version.outputs.global-json-file }}
           dotnet-version: ${{ steps.version.outputs.additional-sdks }}
 
-      - name: Build, test, and pack
-        if: steps.version.outputs.package-version != ''
+      - name: Build and test (pack if enabled)
+        if: steps.version.outputs.build-version != ''
         shell: pwsh
         env:
-          PACKAGE_VERSION: ${{ steps.version.outputs.package-version }}
-        run: ./.github/scripts/Build-NuGetPackages.ps1 -PackageVersion $env:PACKAGE_VERSION
+          BUILD_VERSION: ${{ steps.version.outputs.build-version }}
+        run: ./.github/scripts/Build-NuGetPackages.ps1 -Version $env:BUILD_VERSION
 
       # This artifact carries the .nupkg files between jobs in this workflow run.
       - name: Upload built packages
-        if: steps.version.outputs.package-version != ''
+        if: steps.version.outputs.publish-nuget == 'true'
         uses: actions/upload-artifact@v7
         with:
           name: nuget-packages
@@ -59,10 +62,40 @@ jobs:
           if-no-files-found: error
           overwrite: true
 
+  # Tag the merged commit after a successful build in either mode.
+  tag:
+    needs: build
+    if: needs.build.outputs.save-git-tag == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Save build version as a Git tag
+        uses: actions/github-script@v9
+        env:
+          BUILD_VERSION: ${{ needs.build.outputs.build-version }}
+        with:
+          script: |
+            const tag = 'v' + process.env.BUILD_VERSION;
+            const ref = 'tags/' + tag;
+            let existing;
+            try {
+              existing = (await github.rest.git.getRef({ ...context.repo, ref })).data;
+            } catch (error) {
+              if (error.status !== 404) throw error;
+            }
+            if (existing) {
+              if (existing.object.sha !== context.sha) {
+                throw new Error(ref + ' already points to another commit.');
+              }
+              return;
+            }
+            await github.rest.git.createRef({ ...context.repo, ref: 'refs/' + ref, sha: context.sha });
+
   # The publish job downloads the packages and asks NuGet.org for a temporary key.
   publish:
     needs: build
-    if: needs.build.outputs.package-version != ''
+    if: needs.build.outputs.publish-nuget == 'true'
     runs-on: windows-latest
     permissions:
       # Allow GitHub to issue an identity token for NuGet Trusted Publishing.

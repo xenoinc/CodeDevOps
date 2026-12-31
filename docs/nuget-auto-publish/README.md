@@ -1,15 +1,14 @@
-# Automatic NuGet publishing
+# Automatic build versions and optional NuGet publishing
 
-Use this setup for any .NET repo that publishes NuGet packages from `develop`.
-Copy the same workflow and PowerShell scripts into each repo. The project paths,
-base version, NuGet policy, and username are the settings you fill in per repo.
+Use this setup for .NET apps and NuGet packages built from `develop`. Copy the
+same workflow and PowerShell scripts into each repo. Fill in that repo's paths,
+base version, and build options in the shared configuration format.
 
-When a PR merges into `develop`, the build job finds the merged PR, calculates
-the package version, builds the solution, runs the tests you listed, and creates
-the packages. If those steps pass, the publish job signs in to NuGet.org and
-uploads the packages. NuGet Trusted Publishing gives that job a temporary API
-key. The workflow needs no NuGet API key secret, custom GitHub App, or permission
-to push a version commit to the branch. Keep the PR requirement enabled.
+When a PR merges into `develop`, the workflow calculates the new version,
+builds the solution, and runs the tests you listed. You can independently
+choose to save a Git tag and publish packages to NuGet.org. NuGet Trusted
+Publishing gives the publish job a temporary API key. Keep the PR requirement
+enabled. The workflow can create a tag without pushing a commit to `develop`.
 
 ## 1. Copy the files into the repo
 
@@ -20,7 +19,7 @@ Include the hidden `.github` directory and merge it with the one already there.
 | --- | --- |
 | [`.github/workflows/publish-nuget.yml`](templates/.github/workflows/publish-nuget.yml) | Keep the filename and contents the same in every repo. |
 | [`.github/scripts/Get-MergedPackageVersion.ps1`](templates/.github/scripts/Get-MergedPackageVersion.ps1) | Keep the script the same. It finds the merged PR and chooses the package version. |
-| [`.github/scripts/Build-NuGetPackages.ps1`](templates/.github/scripts/Build-NuGetPackages.ps1) | Keep the script the same. It builds, tests, and packs using your configuration. |
+| [`.github/scripts/Build-NuGetPackages.ps1`](templates/.github/scripts/Build-NuGetPackages.ps1) | Keep the script the same. It builds and tests using your configuration, and packs if enabled. |
 | [`.github/nuget-publish.psd1`](templates/.github/nuget-publish.psd1) | Replace the sample settings with your repo's settings. |
 
 Disable the old upload job when you switch so only one workflow publishes each
@@ -30,7 +29,8 @@ uses a merge queue, configure it to merge one PR per group.
 
 In GitHub, check **Settings → Actions → General** to make sure Actions are
 enabled. If the organization limits allowed actions, it needs to allow the
-`actions/*` actions used by the workflow and `NuGet/login`. [GitHub Actions settings](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/enabling-features-for-your-repository/managing-github-actions-settings-for-a-repository)
+`actions/*` actions used by the workflow, plus `NuGet/login` if publishing is
+enabled. [GitHub Actions settings](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/enabling-features-for-your-repository/managing-github-actions-settings-for-a-repository)
 
 ## 2. Set the build paths and base version
 
@@ -39,11 +39,23 @@ Open `.github/nuget-publish.psd1`. All paths are relative to the repo root.
 * **`GlobalJson`** points to the `global.json` that pins the .NET SDK used to build. A repo with its solution under `src/` can use `src/global.json`.
 * **`VersionProps`** points to the `Directory.Build.props` where you store the base version.
 * **`Solution`** points to the `.sln` or `.slnx` file to build. Include the projects you plan to test and pack in this solution's Release configuration.
+* **`PublishNuGet`** uses `$true` for NuGet packages and `$false` for a build-only app. With `$false`, the workflow passes the version as MSBuild's `Version` and skips packaging, package upload, NuGet sign-in, and publishing. Older config files default to `$true`.
+* **`SaveGitTag`** uses `$true` to save the build version on the merged commit as a Git tag, such as `v1.5.1.14-pre`. This works in either mode. It defaults to `$false`.
+* **`RevisionBaselineCommit`** is the full commit SHA on `develop` that the base revision already covers. To start counting with the next merge, copy the current tip of `develop` before merging the setup PR. Leave it empty to count from the start of `develop`'s history.
 * **`AdditionalSdks`** lists any extra SDKs to install for the test runtimes. Use `@()` when the build SDK is enough. Lite.Addins uses `'10.0.x'` for its .NET 10 tests alongside its .NET 11 build SDK.
 * **`BuildEnvironment`** holds optional environment variables for the build. Use `@{}` if there are none. Lite.Addins uses `@{ SkipGtkInstall = 'True' }` so GtkSharp skips downloading the native GTK runtime during CI.
 * **`PrepareScript`** is optional. Use it for a PowerShell script the repo already needs before building, such as a dependency setup script. The workflow runs it from the repo root. Use `''` if there is no setup script.
 * **`TestProjects`** lists each test project to run. Use `@()` only for a repo with no test projects.
-* **`PackProjects`** lists each project to publish. A repo that ships five packages should list the five projects. Leave sample apps and test projects out of this list.
+* **`PackProjects`** lists each project to publish when `PublishNuGet` is `$true`. A repo that ships five packages should list the five projects. Use `@()` for a build-only app.
+
+For an app that should save its versions as tags, use these settings in the
+configuration file's `@{ ... }` block.
+
+```powershell
+PublishNuGet = $false
+SaveGitTag = $true
+PackProjects = @()
+```
 
 Add this property inside an existing `<PropertyGroup>` in the chosen
 `Directory.Build.props`. Keep your current build properties.
@@ -52,11 +64,11 @@ Add this property inside an existing `<PropertyGroup>` in the chosen
 <NuGetBaseVersion>1.5.1.13</NuGetBaseVersion>
 ```
 
-Use the repo's actual `Major.Minor.Build.Revision` value. When moving a repo
-that already publishes, check NuGet.org first. Use a base revision at least as
-high as the highest published revision for that version series so the workflow
-starts above it. If the repo currently uses three numbers, add `.0` as the base
-revision, unless packages in that series already use a higher fourth number.
+Use the repo's actual `Major.Minor.Build.Revision` value. When migrating a repo,
+choose a base revision at least as high as the latest version already published
+or tagged in that series. Set `RevisionBaselineCommit` at the same time so you
+start counting after a known commit. If the repo currently uses three numbers,
+add `.0` as the base revision unless that series already has a higher revision.
 For local packs, you can have your existing package props read
 `$(NuGetBaseVersion)` as `PackageVersion`. The workflow supplies the calculated
 `PackageVersion` to MSBuild for all projects in the run.
@@ -68,21 +80,31 @@ off, open **Pull requests → Labels**. Make each label with the exact name in t
 table. On a PR, use the **Labels** section in the right sidebar to pick one
 before merging. [GitHub label setup](https://docs.github.com/en/issues/using-labels-and-milestones-to-track-work/managing-labels)
 
-| PR label | What gets published | Example for base `1.5.1.13`, run 1 |
+| PR label | What version is built | First merge after base `1.5.1.13` |
 | --- | --- | --- |
 | No release label | Prerelease with `-pre` | `1.5.1.14-pre` |
 | `release:revision` | Stable package with only the revision increased | `1.5.1.14` |
 | `release:minor` | Stable package with minor increased and build reset to zero | `1.6.0.14` |
 | `release:major` | Stable package with major increased and minor and build reset to zero | `2.0.0.14` |
 
-The workflow adds the GitHub Actions run number to the base revision. Run 2
-would use revision `15` in this example. Skipped runs can leave gaps. GitHub
-keeps the run number when you retry. If you add multiple release labels,
-`release:major` wins over `release:minor`, which wins over `release:revision`.
-Labels apply to that release. To make a new major or minor series the starting
-point for future PRs, update `NuGetBaseVersion` in a PR. [GitHub run numbers](https://docs.github.com/en/actions/reference/workflows-and-actions/variables#default-environment-variables)
+The workflow adds one for each PR merged into `develop` after the baseline. The
+second merge uses revision `15` in this example. Open PR builds, direct pushes,
+and retries add zero. A merged PR counts even if the build fails. Retrying that
+merge uses the same revision because it reads the history through that commit.
+If several release labels are present, `release:major` wins over `release:minor`,
+which wins over `release:revision`. Labels apply to that build. To start a new
+series for future PRs, update `NuGetBaseVersion` and the baseline in a PR.
+
+With `SaveGitTag = $true`, a successful build creates a tag on the merged
+commit. The tag format is `vMajor.Minor.Build.Revision`, with `-pre` appended for prereleases. A retry accepts the same tag on the same commit. The tag records the
+build version even if NuGet publishing is turned off or fails. You can find it
+under **Tags** on GitHub or with `git tag --list 'v*'`. The `tag` job uses
+the built-in GitHub token with `contents: write`. Tag rules for `v*` must
+allow it to create a tag. [GitHub tag rules](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/available-rules-for-rulesets)
 
 ## 4. Tell NuGet.org to trust the workflow
+
+For `PublishNuGet = $false`, skip steps 4 and 5 and go to step 6.
 
 1. Sign in to NuGet.org using the account that will create the policy. Click your profile name → **Trusted Publishing** and add a policy for **GitHub Actions**.
 2. Set **Repository Owner** to the GitHub account or organization, such as `SuessLabs`. Set **Repository** to the repo name, such as `Lite.Addins`.
@@ -102,25 +124,27 @@ the YAML passes it to the upload step.
 
 ## 6. Check your first run
 
-Open a PR with the copied files targeting `develop`. The setup PR itself can
-publish when it merges, so finish the NuGet policy and GitHub variable first.
+Open a PR with the copied files targeting `develop`. In publish mode, the setup
+PR itself can publish when it merges, so finish the NuGet policy and GitHub
+variable first.
 Leave the PR without a release label for a first prerelease. After merging,
-open **Actions → Publish NuGet packages** and confirm that `build` and `publish`
-both pass. The version calculation is inside `build`. Then check the new package
-version on NuGet.org.
+open **Actions → Version and build on merge** and confirm that `build` passes.
+If you enabled tagging, check `tag` and look for the tag on GitHub. If you
+enabled publishing, check `publish` and look for the new version on NuGet.org.
 
-To check that the projects build and pack before merging, run this from the repo
-root with PowerShell 7 and the configured .NET SDKs installed. It creates local
-packages and does not publish them. Choose an empty output folder if you rerun it.
+To check the build before merging, run this from the repo root with PowerShell 7
+and the configured .NET SDKs installed. With `PublishNuGet = $true`, the script
+creates packages locally. Choose an empty package output folder if you rerun it.
 
 ```powershell
-./.github/scripts/Build-NuGetPackages.ps1 -PackageVersion 1.5.1.14-pre -OutputDirectory (Join-Path $env:TEMP 'nuget-package-check')
+./.github/scripts/Build-NuGetPackages.ps1 -Version 1.5.1.14-pre -OutputDirectory (Join-Path $env:TEMP 'nuget-package-check')
 ```
 
 | What you see | What to check |
 | --- | --- |
 | **Waiting for a runner** | GitHub has queued the job. If no step has started, check [GitHub Actions status](https://www.githubstatus.com/). |
-| **No merged pull request matches** | Check that `develop` received the merge of a PR. A direct push or a PR closed without merging does not publish. |
+| **No merged pull request matches** | Check that `develop` received the merge of a PR. A direct push or a PR closed without merging does not advance the revision. |
+| The tag already points to another commit | Check the base version, baseline commit, and existing tags before retrying. The workflow keeps the existing tag. |
 | **Authenticate to NuGet.org** fails with `401` or “No matching trust policy” | Check that `NUGET_USER` is the policy creator's profile username, then check the owner, repo, filename, and blank environment on the policy. |
 | NuGet login succeeds but a package push gets `403` | Check that the policy owner owns that package and that the policy scope covers its ID and the type of push. |
 | The build passed and you fixed a publish setting | Choose **Re-run failed jobs**. The publish job downloads the same packages and requests a fresh temporary key. [Rerunning jobs](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs) |
@@ -135,8 +159,9 @@ the work. `needs` makes a job wait for the earlier job to succeed.
 
 | Job | What it does | What it passes along |
 | --- | --- | --- |
-| `build` | Looks up the merged PR and calculates the version, then installs the SDKs, builds, tests, and packs on the same runner. If no merged PR matches, the build steps are skipped. | The package version and a GitHub Actions artifact named `nuget-packages` that holds the `.nupkg` files. |
-| `publish` | Downloads those files, signs in to NuGet.org, and uploads each package. | The new package versions on NuGet.org. |
+| `build` | Looks up the merged PR and calculates the version, then builds and tests. It packs only if `PublishNuGet` is enabled. | The build version and, in publish mode, the `nuget-packages` artifact. |
+| `tag` | Runs after a successful build if `SaveGitTag` is enabled. | A `v...` tag on the merged commit. |
+| `publish` | Runs after a successful build if `PublishNuGet` is enabled. Downloads the packages, signs in, and uploads them. | The new package versions on NuGet.org. |
 
 `uses` runs an existing action, and `with` supplies its settings. `run` executes
 commands, and `run: |` starts a block of several commands. `env` passes values
@@ -146,8 +171,8 @@ Actions variables, `needs` reads outputs from earlier jobs, and `steps` reads
 outputs from earlier steps in the same job. The version script writes its
 outputs to the file GitHub provides in `$env:GITHUB_OUTPUT`.
 
-The two jobs use separate runners. Keeping NuGet sign-in in `publish` means
-the build and test commands run without NuGet publishing permission.
+The jobs use separate runners. Keeping NuGet sign-in in `publish` and GitHub
+write permission in `tag` keeps those permissions away from build and test commands.
 
 ### Where `NUGET_API_KEY` comes from
 
@@ -192,8 +217,8 @@ SDK settings come from `.github/nuget-publish.psd1`.
 | [Lite.EventIpc](https://github.com/SuessLabs/Lite.EventIpc/blob/develop/.github/workflows/bump-version.yml) | Increments the fourth number on `develop`. On `master`, it increments minor and resets the third and fourth numbers. It commits the updated `AssemblyVersion` back to the branch. | Publishes after PR merges to `develop` (`-pre`) and `master` (stable), using NuGet Trusted Publishing. |
 | [Lite.StateMachine](https://github.com/SuessLabs/Lite.StateMachine/blob/develop/.github/workflows/build-github.yml) | Adds `-pre.<run>.<attempt>` on `develop`. A `master` release uses the `AssemblyVersion` from `Directory.Build.props` and creates a Git tag. | Publishes on pushes to `develop` and `master`, using the stored `NUGET_AUTH_TOKEN` secret. Open PRs get build artifacts. |
 
-The shared template follows Lite.Addins. It uses `develop` merges, the three
-release labels, a revision calculated during the run, and Trusted Publishing.
+The shared template uses `develop` merges, the three release labels, a revision
+based on merged PRs, and Trusted Publishing when package publishing is enabled.
 When you adopt it in Lite.EventIpc, the old version-bump commit and `master`
 publisher can be retired. When you adopt it in Lite.StateMachine, set up its
 Trusted Publishing policy, move stable releases to labeled `develop` PRs, and
@@ -212,6 +237,6 @@ for its existing dependency setup. Confirm each repo's `PackProjects` and
 Keep this folder as the source for the workflow and scripts. A future generator
 can copy those three files as-is and fill in `.github/nuget-publish.psd1` from
 each repo's settings. The base version still lives in that repo's chosen
-`Directory.Build.props`. Set `NUGET_USER` through GitHub Actions Variables and
-create each repo's trust policy in NuGet.org. Keep those account settings out
-of the generated files.
+`Directory.Build.props`. Repos with `PublishNuGet` enabled also need their
+`NUGET_USER` Actions variable and a trust policy in NuGet.org. Keep those
+account settings out of the generated files.

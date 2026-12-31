@@ -1,27 +1,29 @@
 <#
 .SYNOPSIS
-  Builds, tests, and packs the projects configured for NuGet publishing.
+  Builds and tests the configured solution, and packs it when enabled.
 
 .DESCRIPTION
   Reads project paths and optional build environment settings from
   .github/nuget-publish.psd1. Runs the optional preparation script, builds
   the Release solution with the SDK in
-  global.json, runs the listed test projects, and packs the listed projects
-  at the requested package version. The script stops on a build, test, or
-  pack error and checks that each configured project produced a package.
+  global.json, and runs the listed test projects. When PublishNuGet is
+  enabled, it packs the listed projects and verifies the packages. When
+  PublishNuGet is false, it passes the version to MSBuild as Version for
+  the app build. The script stops if any command fails.
 
-.PARAMETER PackageVersion
-  Four-part version to stamp on all packages. Add -pre for a prerelease.
-  The publishing workflow supplies the version calculated for the merged PR.
+.PARAMETER Version
+  Four-part build or package version. Add -pre for a prerelease.
+  The workflow supplies the version calculated for the merged PR.
 
 .PARAMETER OutputDirectory
-  Where to write the packages. Defaults to nuget-artifacts in the repo
-  root. Choose a folder with no existing .nupkg files.
+  Where to write packages in publish mode. Defaults to nuget-artifacts
+  in the repo root. Choose a folder with no existing .nupkg files.
 
 .EXAMPLE
-  ./.github/scripts/Build-NuGetPackages.ps1 -PackageVersion '1.5.1.14-pre'
+  ./.github/scripts/Build-NuGetPackages.ps1 -Version '1.5.1.14-pre'
 
-  Builds, tests, and writes packages to nuget-artifacts for local inspection.
+  Builds and tests locally. With PublishNuGet enabled, it writes packages
+  to nuget-artifacts for local inspection.
 
 .NOTES
   Requires PowerShell 7 and the .NET SDKs configured for the repository.
@@ -32,8 +34,9 @@
 [CmdletBinding()]
 param(
   [Parameter(Mandatory)]
+  [Alias('PackageVersion')]
   [ValidatePattern('^[0-9]+(?:\.[0-9]+){3}(?:-pre)?$')]
-  [string] $PackageVersion,
+  [string] $Version,
 
   [string] $OutputDirectory
 )
@@ -44,24 +47,35 @@ $PSNativeCommandUseErrorActionPreference = $true
 # Read the repo-specific project list using paths relative to the repo root.
 $repositoryRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../..')).Path
 $config = Import-PowerShellDataFile -LiteralPath (Join-Path $repositoryRoot '.github/nuget-publish.psd1')
-if (!$config.PackProjects) {
-  throw 'List at least one project in PackProjects in .github/nuget-publish.psd1.'
+$publishNuGet = $config.PublishNuGet ?? $true
+if ($publishNuGet -isnot [bool]) {
+  throw 'Set PublishNuGet to $true or $false in .github/nuget-publish.psd1.'
 }
 
-# Start with a package-free output folder so stale packages cannot be picked up.
-if (!$OutputDirectory) {
-  $OutputDirectory = Join-Path $repositoryRoot 'nuget-artifacts'
-}
+if ($publishNuGet) {
+  if (!$config.PackProjects) {
+    throw 'List at least one project in PackProjects in .github/nuget-publish.psd1.'
+  }
 
-$OutputDirectory = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDirectory)
-New-Item -Path $OutputDirectory -ItemType Directory -Force | Out-Null
-if (Get-ChildItem -LiteralPath $OutputDirectory -Filter '*.nupkg' -File) {
-  throw "Choose an output directory without NuGet packages: $OutputDirectory"
+  # Start with a package-free output folder so stale packages cannot be picked up.
+  if (!$OutputDirectory) {
+    $OutputDirectory = Join-Path $repositoryRoot 'nuget-artifacts'
+  }
+
+  $OutputDirectory = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDirectory)
+  New-Item -Path $OutputDirectory -ItemType Directory -Force | Out-Null
+  if (Get-ChildItem -LiteralPath $OutputDirectory -Filter '*.nupkg' -File) {
+    throw "Choose an output directory without NuGet packages: $OutputDirectory"
+  }
 }
 
 $sdkFile = (Resolve-Path -LiteralPath (Join-Path $repositoryRoot $config.GlobalJson)).Path
 $solution = (Resolve-Path -LiteralPath (Join-Path $repositoryRoot $config.Solution)).Path
-$buildOptions = @('--configuration', 'Release', '--verbosity', 'minimal', '-m:1', "-p:PackageVersion=$PackageVersion")
+$versionOption = if ($publishNuGet) { "-p:PackageVersion=$Version" } else { "-p:Version=$Version" }
+$buildOptions = @('--configuration', 'Release', '--verbosity', 'minimal', '-m:1', $versionOption)
+if (!$publishNuGet) {
+  $buildOptions += '-p:GeneratePackageOnBuild=false'
+}
 
 $previousEnvironment = @{}
 Push-Location -LiteralPath $repositoryRoot
@@ -83,9 +97,10 @@ try {
   foreach ($project in $config.TestProjects) {
     dotnet test (Join-Path $repositoryRoot $project) --no-build --no-restore @buildOptions
   }
-  # Pack only the projects listed for distribution.
-  foreach ($project in $config.PackProjects) {
-    dotnet pack (Join-Path $repositoryRoot $project) --no-build --no-restore --output $OutputDirectory @buildOptions
+  if ($publishNuGet) {
+    foreach ($project in $config.PackProjects) {
+      dotnet pack (Join-Path $repositoryRoot $project) --no-build --no-restore --output $OutputDirectory @buildOptions
+    }
   }
 } finally {
   Pop-Location
@@ -98,8 +113,10 @@ try {
   }
 }
 
-# Check that every configured package was produced at the requested version.
-$packages = @(Get-ChildItem -LiteralPath $OutputDirectory -Filter "*.$PackageVersion.nupkg" -File)
-if ($packages.Count -ne $config.PackProjects.Count) {
-  throw "Expected $($config.PackProjects.Count) packages at version $PackageVersion and found $($packages.Count)."
+if ($publishNuGet) {
+  # Check that every configured package was produced at the requested version.
+  $packages = @(Get-ChildItem -LiteralPath $OutputDirectory -Filter "*.$Version.nupkg" -File)
+  if ($packages.Count -ne $config.PackProjects.Count) {
+    throw "Expected $($config.PackProjects.Count) packages at version $Version and found $($packages.Count)."
+  }
 }
